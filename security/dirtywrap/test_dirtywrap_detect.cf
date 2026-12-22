@@ -1,0 +1,65 @@
+bundle common test_dirtywrap_detect_inputs
+{
+  vars:
+    "inputs" slist => { "$(this.promise_dirname)/dirtywrap.cf" };
+}
+
+body file control
+{
+  inputs => { @(test_dirtywrap_detect_inputs.inputs) };
+}
+
+bundle agent test_module_on_disk
+{
+  files:
+    # Fake compressed module, to check that the glob matches it.
+    "/lib/modules/$(sys.release)/kernel/net/tls/tls.ko.zst" create => "true";
+
+  methods:
+    "dirtywrap:main";
+
+  assert:
+    "finds compressed tls module on disk"
+      int => "$(dirtywrap:tls_module_on_disk._num_module_files)",
+      equals => "1";
+}
+
+bundle agent test_module_builtin
+{
+  files:
+    # Fake list of built-in modules, with tls among others.
+    "/lib/modules/$(sys.release)/modules.builtin"
+      create => "true",
+      content => concat(
+        "kernel/mm/zbud.ko$(const.n)",
+        "kernel/net/tls/tls.ko$(const.n)",
+        "kernel/net/ipv4/tcp_cubic.ko$(const.n)"
+      );
+
+  methods:
+    "dirtywrap:tls_module_builtin";
+
+  assert:
+    "detects tls built into the kernel"
+      str => ifelse("dirtywrap:tls_module_builtin", "true", "false"),
+      equals => "true";
+}
+
+bundle agent test_status_builtin_wins
+{
+  files:
+    # Both on disk and built in; built in has priority.
+    "/lib/modules/$(sys.release)/kernel/net/tls/tls.ko.zst" create => "true";
+
+    "/lib/modules/$(sys.release)/modules.builtin"
+      create => "true",
+      content => "kernel/net/tls/tls.ko$(const.n)";
+
+  methods:
+    "dirtywrap:main";
+
+  assert:
+    "status reports built-in over on-disk"
+      str => "$(dirtywrap:main._status)",
+      equals => "VULNERABLE (built into kernel)";
+}

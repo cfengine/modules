@@ -1,0 +1,41 @@
+bundle common test_dirtywrap_mitigate_inputs
+{
+  vars:
+    "inputs" slist => { "$(this.promise_dirname)/dirtywrap.cf" };
+}
+
+body file control
+{
+  inputs => { @(test_dirtywrap_mitigate_inputs.inputs) };
+}
+
+bundle agent test_mitigate
+{
+  classes:
+    "dirtywrap_mitigate"
+      expression => "any",
+      scope => "namespace";
+
+  files:
+    # Fake module on disk, so there is something to mitigate.
+    "/lib/modules/$(sys.release)/kernel/net/tls/tls.ko.zst" create => "true";
+
+  methods:
+    "dirtywrap:main";
+
+  assert:
+    "status reports mitigated"
+      str => "$(dirtywrap:main._status)",
+      equals => "MITIGATED (modprobe block)";
+
+    "writes modprobe conf blocking tls"
+      file => "/etc/modprobe.d/dirtywrap-tls.conf",
+      contents => concat(
+        "# Dirty Wrap CVE-2026-145930 mitigation, managed by CFEngine$(const.n)",
+        "install tls /bin/false$(const.n)"
+      );
+
+    "modprobe conf has mode 0644"
+      file => "/etc/modprobe.d/dirtywrap-tls.conf",
+      perms => "0644";
+}

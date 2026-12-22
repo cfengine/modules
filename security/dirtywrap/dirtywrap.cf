@@ -1,0 +1,162 @@
+body file control
+{
+  namespace => "dirtywrap";
+  evaluation_order => "top_down";
+}
+
+bundle agent main
+# @brief Detects and optionally mitigates Dirty Wrap (CVE-2026-145930),
+#   a local privilege escalation in the Linux kernel TLS module.
+#
+# @inventory Dirty Wrap CVE-2026-145930 status - Vulnerability state of the host.
+{
+  classes:
+    # Opt-in per host or group via augments or policy.
+    "mitigate"
+      or => { "default:dirtywrap_mitigate", "data:dirtywrap_mitigate" },
+      scope => "namespace";
+
+    # Undoes the mitigation. Wins over mitigate, to allow per-host exceptions.
+    "revert"
+      or => {
+        "default:dirtywrap_revert_mitigation",
+        "data:dirtywrap_revert_mitigation",
+      },
+      scope => "namespace";
+
+  methods:
+    "tls_module_loaded";
+    "tls_module_on_disk";
+    "tls_module_builtin";
+
+    # Only touch /etc/modprobe.d on Linux.
+    linux.mitigate.!revert::
+      "tls_module_block";
+
+    linux.revert::
+      "tls_module_unblock";
+
+    any::
+      # After the block, so a conf written in this run counts.
+      "tls_module_blocked";
+
+  vars:
+    # First matching class wins, so order matters.
+    "_status"
+      string => ifelse(
+        "tls_module_builtin",
+        "VULNERABLE (built into kernel)",
+        "tls_module_loaded",
+        "VULNERABLE (module loaded)",
+        "tls_module_on_disk.tls_module_blocked",
+        "MITIGATED (modprobe block)",
+        "tls_module_on_disk",
+        "VULNERABLE (module on disk)",
+        "NOT AFFECTED"
+      ),
+      meta => {
+        "inventory", "attribute_name=Dirty Wrap CVE-2026-145930 status"
+      };
+
+  reports:
+    inform_mode::
+      "Dirty Wrap CVE-2026-145930: $(_status)";
+}
+
+bundle agent tls_module_loaded
+# @brief Checks if the tls module is currently loaded into the kernel.
+#   The kernel exposes each loaded module under /sys/module.
+{
+  classes:
+    "tls_module_loaded"
+      expression => isdir("/sys/module/tls"),
+      scope => "namespace";
+
+  reports:
+    inform_mode.tls_module_loaded::
+      "Dirty Wrap: tls module is loaded";
+}
+
+bundle agent tls_module_on_disk
+# @brief Checks if the tls module file exists on disk. Any user can
+#   trigger loading it, so it is exploitable even when not loaded.
+{
+  vars:
+    # Glob matches tls.ko, tls.ko.xz, tls.ko.zst, etc.
+    "_module_files"
+      slist => findfiles(
+        "/lib/modules/$(default:sys.release)/kernel/net/tls/tls.ko*"
+      );
+
+    "_num_module_files" int => length("_module_files");
+
+  classes:
+    "tls_module_on_disk"
+      expression => isgreaterthan("$(_num_module_files)", "0"),
+      scope => "namespace";
+
+  reports:
+    inform_mode.tls_module_on_disk::
+      "Dirty Wrap: tls module found on disk: $(_module_files)";
+}
+
+bundle agent tls_module_builtin
+# @brief Checks if tls is compiled into the kernel (CONFIG_TLS=y).
+#   Then it cannot be blocked or unloaded, only a kernel patch helps.
+{
+  vars:
+    # Lists modules compiled into the kernel.
+    "_builtin_file"
+      string => "/lib/modules/$(default:sys.release)/modules.builtin";
+
+  classes:
+    "tls_module_builtin"
+      expression => regline("kernel/net/tls/tls\.ko", "$(_builtin_file)"),
+      if => fileexists("$(_builtin_file)"),
+      scope => "namespace";
+
+  reports:
+    inform_mode.tls_module_builtin::
+      "Dirty Wrap: tls is built into the kernel";
+}
+
+bundle agent tls_module_blocked
+# @brief Checks if our modprobe conf blocking the tls module is in place.
+{
+  classes:
+    "tls_module_blocked"
+      expression => fileexists("/etc/modprobe.d/dirtywrap-tls.conf"),
+      scope => "namespace";
+
+  reports:
+    inform_mode.tls_module_blocked::
+      "Dirty Wrap: tls module is blocked by modprobe conf";
+}
+
+bundle agent tls_module_block
+# @brief Blocks loading of the tls module. modprobe runs /bin/false
+#   instead of loading it, so auto-loading by any user fails.
+{
+  files:
+    "/etc/modprobe.d/dirtywrap-tls.conf" -> { "CVE-2026-145930" }
+      create => "true",
+      perms => default:m("644"),
+      content => concat(
+        "# Dirty Wrap CVE-2026-145930 mitigation, managed by CFEngine$(const.n)",
+        "install tls /bin/false$(const.n)"
+      );
+
+  commands:
+    # Fails while a socket still uses kernel TLS. Retried on the next run.
+    tls_module_loaded::
+      "/sbin/modprobe" -> { "CVE-2026-145930" }
+        arglist => { "-r", "tls" };
+}
+
+bundle agent tls_module_unblock
+# @brief Removes the modprobe conf, so the tls module can load again.
+{
+  files:
+    "/etc/modprobe.d/dirtywrap-tls.conf" -> { "CVE-2026-145930" }
+      delete => default:tidy;
+}
