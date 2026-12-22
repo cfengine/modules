@@ -1,7 +1,10 @@
 body file control
 {
   namespace => "dirtywrap";
+@if minimum_version(3.27)
+  # evaluation_order in body file control was introduced in 3.27.0.
   evaluation_order => "top_down";
+@endif
 }
 
 bundle agent main
