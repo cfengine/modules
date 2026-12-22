@@ -92,11 +92,7 @@
       "type": "inventory",
       "condition_for": "passing",
       "rules": [
-        {
-          "attribute": "OS",
-          "operator": "regex_matches",
-          "value": "SUSE 15"
-        }
+        { "attribute": "OS", "operator": "regex_matches", "value": "SUSE 15" }
       ],
       "category": "Operating System",
       "severity": "low",
