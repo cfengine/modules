@@ -1,0 +1,140 @@
+{
+  "reports": {
+    "os-is-vendor-supported": {
+      "id": "os-is-vendor-supported",
+      "type": "compliance",
+      "title": "OS is vendor supported",
+      "conditions": [
+        "os-is-reported",
+        "supported-centos",
+        "supported-debian",
+        "supported-rhel",
+        "supported-suse",
+        "supported-ubuntu",
+        "supported-windows"
+      ]
+    }
+  },
+  "conditions": {
+    "os-is-reported": {
+      "id": "os-is-reported",
+      "name": "OS is reported",
+      "description": "All hosts must report their own OS and not be unknown",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        { "attribute": "OS", "operator": "is_reported", "value": "" },
+        {
+          "attribute": "OS",
+          "operator": "regex_not_match",
+          "value": "(?i).*unknown.*"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "high",
+      "host_filter": null
+    },
+    "supported-debian": {
+      "id": "supported-debian",
+      "name": "Supported Debian",
+      "description": "Debian hosts are running Debian 12 or 13",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        {
+          "attribute": "OS",
+          "operator": "regex_matches",
+          "value": "Debian (12|13)"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "low",
+      "host_filter": "debian_pure"
+    },
+    "supported-rhel": {
+      "id": "supported-rhel",
+      "name": "Supported RHEL",
+      "description": "Red Hat hosts are running RHEL 8, 9 or 10",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        {
+          "attribute": "OS",
+          "operator": "regex_matches",
+          "value": "RHEL (8|9|10)"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "low",
+      "host_filter": "redhat_pure"
+    },
+    "supported-ubuntu": {
+      "id": "supported-ubuntu",
+      "name": "Supported Ubuntu",
+      "description": "Ubuntu hosts are running Ubuntu 22, 24 or 26",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        {
+          "attribute": "OS",
+          "operator": "regex_matches",
+          "value": "Ubuntu (22|24|26)"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "low",
+      "host_filter": "ubuntu"
+    },
+    "supported-suse": {
+      "id": "supported-suse",
+      "name": "Supported SUSE",
+      "description": "SUSE hosts are running SUSE 15",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        {
+          "attribute": "OS",
+          "operator": "regex_matches",
+          "value": "SUSE 15"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "low",
+      "host_filter": "SUSE|SuSE"
+    },
+    "supported-centos": {
+      "id": "supported-centos",
+      "name": "Supported CentOS",
+      "description": "CentOS hosts are running CentOS Stream 9 or 10",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        {
+          "attribute": "OS",
+          "operator": "regex_matches",
+          "value": "CentOS (9|10)"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "low",
+      "host_filter": "centos"
+    },
+    "supported-windows": {
+      "id": "supported-windows",
+      "name": "Supported Windows",
+      "description": "Windows hosts are running Windows 10 LTSC, 11, Server 2019, 2022 or 2025",
+      "type": "inventory",
+      "condition_for": "passing",
+      "rules": [
+        {
+          "attribute": "OS",
+          "operator": "regex_matches",
+          "value": "Windows (10|11|2019|2022|2025)"
+        }
+      ],
+      "category": "Operating System",
+      "severity": "low",
+      "host_filter": "windows"
+    }
+  }
+}

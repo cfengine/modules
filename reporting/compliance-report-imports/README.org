@@ -1,0 +1,3 @@
+This module is expected to run on CFEngine Enterprise Hubs. It facilitates distribution of compliance reports via cfbs. Please note, it's *experimental*.
+
+This module copies files from =$(sys.masterdir)/.no-distrib/compliance-report-definitions= to =/var/cfengine/imports/compliance-reports= and imports all files in =/var/cfengine/imports/compliance-reports=.

@@ -42,6 +42,25 @@
         "copy fwupd-compliance-report.json .no-distrib/compliance-report-definitions/fwupd-compliance-report.json"
       ]
     },
+    "compliance-report-imports": {
+      "description": "Used by other modules to import compliance reports to Mission Portal.",
+      "tags": ["cfengine-enterprise", "experimental"],
+      "subdirectory": "reporting/compliance-report-imports",
+      "steps": [
+        "copy ./compliance-report-imports.cf services/cfbs/modules/compliance-report-imports/compliance-report-imports.cf",
+        "policy_files services/cfbs/modules/compliance-report-imports/compliance-report-imports.cf",
+        "bundles default:compliance_report_imports"
+      ]
+    },
+    "compliance-report-os-is-vendor-supported": {
+      "description": "Compliance report definition for checking if the current OS version is supported by the vendor.",
+      "tags": ["compliance-report", "cfengine-enterprise", "experimental"],
+      "subdirectory": "reporting/compliance-report-os-is-vendor-supported",
+      "dependencies": ["compliance-report-imports"],
+      "steps": [
+        "copy ./os-is-vendor-supported.json .no-distrib/compliance-report-definitions/os-is-vendor-supported.json"
+      ]
+    },
     "command-dispatcher": {
       "description": "Command dispatcher for running shell commands on schedule",
       "subdirectory": "management/command-dispatcher",
