@@ -9,13 +9,14 @@ Mitigation is off by default.
 
 The **Dirty Wrap CVE-2026-145930 status** attribute has one of these values:
 
-| Status                           | Meaning                                                       |
-| -------------------------------- | ------------------------------------------------------------- |
-| `VULNERABLE (built into kernel)` | `tls` is compiled into the kernel. Only a kernel patch helps. |
-| `VULNERABLE (module loaded)`     | `tls` is loaded.                                              |
-| `MITIGATED (modprobe block)`     | `tls` is on disk, but blocked from loading.                   |
-| `VULNERABLE (module on disk)`    | `tls` is on disk and can be loaded by any user.               |
-| `NOT AFFECTED`                   | `tls` is not available on this host.                          |
+| Status                                 | Meaning                                                                              |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `VULNERABLE (built into kernel)`       | `tls` is compiled into the kernel. Only a kernel patch helps.                        |
+| `VULNERABLE (module required by: ...)` | `tls` is loaded and required by the listed modules. Not mitigated, patch the kernel. |
+| `VULNERABLE (module loaded)`           | `tls` is loaded.                                                                     |
+| `MITIGATED (modprobe block)`           | `tls` is on disk, but blocked from loading.                                          |
+| `VULNERABLE (module on disk)`          | `tls` is on disk and can be loaded by any user.                                      |
+| `NOT AFFECTED`                         | `tls` is not available on this host.                                                 |
 
 The status does not check whether the kernel is patched.
 
@@ -42,6 +43,19 @@ For example, to mitigate all hosts with augments:
 ```
 
 The mitigation does nothing when `tls` is built into the kernel.
+
+### Modules depending on `tls`
+
+Blocking `tls` also blocks every module that depends on it, such as `bonding` and some network drivers (`mlx5_core`, `cxgb4`).
+A host using them could lose its network on the next reboot.
+While a loaded module depends on `tls`, the mitigation is not applied, and an existing block is removed.
+These hosts need a patched kernel.
+
+Only loaded modules are detected.
+If a host needs such a module later, or has already rebooted with the block and lost its network, define `dirtywrap_revert_mitigation` on it, or delete `/etc/modprobe.d/dirtywrap-tls.conf`.
+
+If the initramfs was rebuilt while the block was in place, it still contains a copy of the block.
+Rebuild it (for example with `dracut -f`) after the block is removed, especially if the host needs network early in boot.
 
 ## Reverting mitigation
 

@@ -33,10 +33,12 @@ bundle agent main
     "tls_module_builtin";
 
     # Only touch /etc/modprobe.d on Linux.
-    linux.mitigate.!revert::
+    # Blocking tls also blocks modules depending on it (bonding, NIC drivers),
+    # which could leave the host without network after a reboot.
+    linux.mitigate.!revert.!tls_module_held::
       "tls_module_block";
 
-    linux.revert::
+    linux.(revert|tls_module_held)::
       "tls_module_unblock";
 
     any::
@@ -49,6 +51,8 @@ bundle agent main
       string => ifelse(
         "tls_module_builtin",
         "VULNERABLE (built into kernel)",
+        "tls_module_held",
+        "VULNERABLE (module required by: $(dirtywrap:tls_module_loaded._holders_str))",
         "tls_module_loaded",
         "VULNERABLE (module loaded)",
         "tls_module_on_disk.tls_module_blocked",
@@ -68,14 +72,29 @@ bundle agent main
 
 bundle agent tls_module_loaded
 # @brief Checks if the tls module is currently loaded into the kernel.
-#   The kernel exposes each loaded module under /sys/module.
+#   The kernel exposes each loaded module under /sys/module, and the
+#   loaded modules depending on it under holders.
 {
+  vars:
+    # findfiles() is silent when tls is not loaded, lsdir() logs errors.
+    "_holder_paths" slist => findfiles("/sys/module/tls/holders/*");
+    "_holders" slist => maplist(basename("$(this)"), "_holder_paths");
+    "_holders_str" string => join(", ", "_holders");
+    "_num_holders" int => length("_holder_paths");
+
   classes:
     "tls_module_loaded"
       expression => isdir("/sys/module/tls"),
       scope => "namespace";
 
+    "tls_module_held"
+      expression => isgreaterthan("$(_num_holders)", "0"),
+      scope => "namespace";
+
   reports:
+    inform_mode.tls_module_held::
+      "Dirty Wrap: tls module is required by: $(_holders_str)";
+
     inform_mode.tls_module_loaded::
       "Dirty Wrap: tls module is loaded";
 }
