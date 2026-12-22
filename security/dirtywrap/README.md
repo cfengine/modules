@@ -1,4 +1,4 @@
-Dirty Wrap (CVE-2026-145930) is a local privilege escalation in the Linux kernel TLS (kTLS) module, `tls`.
+Dirty Wrap (CVE-2026-145930) is a local privilege escalation bug/exploit in the Linux kernel TLS (kTLS) module, `tls`.
 Any user can trigger loading the module, so a host is exploitable even when the module is not loaded.
 
 This module reports the vulnerability state of each host in inventory.
