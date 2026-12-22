@@ -1,0 +1,43 @@
+bundle common test_dirtywrap_revert_inputs
+{
+  vars:
+    "inputs" slist => { "$(this.promise_dirname)/dirtywrap.cf" };
+}
+
+body file control
+{
+  inputs => { @(test_dirtywrap_revert_inputs.inputs) };
+}
+
+bundle agent test_revert
+{
+  classes:
+    # Both set: revert must win.
+    "dirtywrap_mitigate"
+      expression => "any",
+      scope => "namespace";
+
+    "dirtywrap_revert_mitigation"
+      expression => "any",
+      scope => "namespace";
+
+  files:
+    # A previously mitigated host.
+    "/lib/modules/$(sys.release)/kernel/net/tls/tls.ko.zst" create => "true";
+
+    "/etc/modprobe.d/dirtywrap-tls.conf"
+      create => "true",
+      content => "install tls /bin/false$(const.n)";
+
+  methods:
+    "dirtywrap:main";
+
+  assert:
+    "removes modprobe conf"
+      file => "/etc/modprobe.d/dirtywrap-tls.conf",
+      exists => "false";
+
+    "status reports vulnerable again"
+      str => "$(dirtywrap:main._status)",
+      equals => "VULNERABLE (module on disk)";
+}
