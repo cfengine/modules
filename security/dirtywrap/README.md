@@ -51,6 +51,11 @@ A host using them could lose its network on the next reboot.
 While a loaded module depends on `tls`, the mitigation is not applied, and an existing block is removed.
 These hosts need a patched kernel.
 
+Often `bonding` is loaded without being used.
+Define the `dirtywrap_unload_bonding` class together with `dirtywrap_mitigate` to unload `bonding` as well, and apply the mitigation.
+This only happens when `bonding` is the only module depending on `tls`, and no network interface is a member of a bond.
+Bonds without members are removed, bonds in other network namespaces are not detected, and no bond can be created until the mitigation is reverted.
+
 Only loaded modules are detected.
 If a host needs such a module later, or has already rebooted with the block and lost its network, define `dirtywrap_revert_mitigation` on it, or delete `/etc/modprobe.d/dirtywrap-tls.conf`.
 

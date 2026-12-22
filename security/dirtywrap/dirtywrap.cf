@@ -27,6 +27,13 @@ bundle agent main
       },
       scope => "namespace";
 
+    # Allows unloading bonding to get rid of tls, if no bond has members.
+    "unload_bonding"
+      or => {
+        "default:dirtywrap_unload_bonding", "data:dirtywrap_unload_bonding",
+      },
+      scope => "namespace";
+
   methods:
     "tls_module_loaded";
     "tls_module_on_disk";
@@ -35,10 +42,10 @@ bundle agent main
     # Only touch /etc/modprobe.d on Linux.
     # Blocking tls also blocks modules depending on it (bonding, NIC drivers),
     # which could leave the host without network after a reboot.
-    linux.mitigate.!revert.!tls_module_held::
+    linux.mitigate.!revert.(!tls_module_held|(unload_bonding.tls_held_by_idle_bonding))::
       "tls_module_block";
 
-    linux.(revert|tls_module_held)::
+    linux.(revert|(tls_module_held.!(mitigate.unload_bonding.tls_held_by_idle_bonding)))::
       "tls_module_unblock";
 
     any::
@@ -82,6 +89,10 @@ bundle agent tls_module_loaded
     "_holders_str" string => join(", ", "_holders");
     "_num_holders" int => length("_holder_paths");
 
+    # Members of any bond. The refcount of bonding is 0 even with active bonds.
+    "_bond_members" slist => findfiles("/sys/class/net/*/bonding_slave");
+    "_num_bond_members" int => length("_bond_members");
+
   classes:
     "tls_module_loaded"
       expression => isdir("/sys/module/tls"),
@@ -89,6 +100,13 @@ bundle agent tls_module_loaded
 
     "tls_module_held"
       expression => isgreaterthan("$(_num_holders)", "0"),
+      scope => "namespace";
+
+    "tls_held_by_idle_bonding"
+      and => {
+        strcmp("$(_holders_str)", "bonding"),
+        strcmp("$(_num_bond_members)", "0"),
+      },
       scope => "namespace";
 
   reports:
@@ -170,9 +188,14 @@ bundle agent tls_module_block
 
   commands:
     # Fails while a socket still uses kernel TLS. Retried on the next run.
-    tls_module_loaded::
+    tls_module_loaded.!tls_module_held::
       "/sbin/modprobe" -> { "CVE-2026-145930" }
         arglist => { "-r", "tls" };
+
+    # Only reached with unload_bonding.
+    tls_held_by_idle_bonding::
+      "/sbin/modprobe" -> { "CVE-2026-145930", "ENT-15120" }
+        arglist => { "-r", "bonding", "tls" };
 }
 
 bundle agent tls_module_unblock
