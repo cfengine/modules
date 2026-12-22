@@ -61,6 +61,8 @@ bundle agent main
         "VULNERABLE (built into kernel)",
         "tls_module_held",
         "VULNERABLE (module required by: $(dirtywrap:tls_module_loaded._holders_str))",
+        "tls_module_in_use.tls_module_blocked",
+        "VULNERABLE (module in use, blocked after reboot)",
         "tls_module_loaded",
         "VULNERABLE (module loaded)",
         "tls_module_on_disk.tls_module_blocked",
@@ -90,6 +92,11 @@ bundle agent tls_module_loaded
     "_holders_str" string => join(", ", "_holders");
     "_num_holders" int => length("_holder_paths");
 
+    # Counts one for each holder, and one for each socket using kernel TLS.
+    "_refcnt"
+      string => readfile("/sys/module/tls/refcnt"),
+      if => fileexists("/sys/module/tls/refcnt");
+
     # The refcount of bonding is 0 even with active bonds, so look for bonds.
     "_bonds" slist => findfiles("/sys/class/net/*/bonding");
     "_num_bonds" int => length("_bonds");
@@ -101,6 +108,10 @@ bundle agent tls_module_loaded
 
     "tls_module_held"
       expression => isgreaterthan("$(_num_holders)", "0"),
+      scope => "namespace";
+
+    "tls_module_in_use"
+      expression => isgreaterthan("$(_refcnt)", "$(_num_holders)"),
       scope => "namespace";
 
     "tls_held_by_removable_bonding"
@@ -188,12 +199,12 @@ bundle agent tls_module_block
       );
 
   commands:
-    # Fails while a socket still uses kernel TLS. Retried on the next run.
-    tls_module_loaded.!tls_module_held::
+    # Cannot be unloaded while a socket uses kernel TLS. Checked on each run.
+    tls_module_loaded.!tls_module_held.!tls_module_in_use::
       "/sbin/modprobe" -> { "CVE-2026-145930" }
         arglist => { "-r", "tls" };
 
-    tls_held_by_removable_bonding::
+    tls_held_by_removable_bonding.!tls_module_in_use::
       "/sbin/modprobe" -> { "CVE-2026-145930", "ENT-15120" }
         arglist => { "-r", "bonding", "tls" };
 }
