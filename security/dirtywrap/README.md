@@ -9,13 +9,15 @@ Mitigation is off by default.
 
 The **Dirty Wrap CVE-2026-145930 status** attribute has one of these values:
 
-| Status                           | Meaning                                                       |
-| -------------------------------- | ------------------------------------------------------------- |
-| `VULNERABLE (built into kernel)` | `tls` is compiled into the kernel. Only a kernel patch helps. |
-| `VULNERABLE (module loaded)`     | `tls` is loaded.                                              |
-| `MITIGATED (modprobe block)`     | `tls` is on disk, but blocked from loading.                   |
-| `VULNERABLE (module on disk)`    | `tls` is on disk and can be loaded by any user.               |
-| `NOT AFFECTED`                   | `tls` is not available on this host.                          |
+| Status                                             | Meaning                                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `VULNERABLE (built into kernel)`                   | `tls` is compiled into the kernel. Only a kernel patch helps.                        |
+| `VULNERABLE (module required by: ...)`             | `tls` is loaded and required by the listed modules. Not mitigated, patch the kernel. |
+| `VULNERABLE (module in use, blocked after reboot)` | `tls` is blocked, but still loaded because a socket uses kernel TLS.                 |
+| `VULNERABLE (module loaded)`                       | `tls` is loaded.                                                                     |
+| `MITIGATED (modprobe block)`                       | `tls` is on disk, but blocked from loading.                                          |
+| `VULNERABLE (module on disk)`                      | `tls` is on disk and can be loaded by any user.                                      |
+| `NOT AFFECTED`                                     | `tls` is not available on this host.                                                 |
 
 The status does not check whether the kernel is patched.
 
@@ -27,7 +29,7 @@ The module then:
 - Writes `/etc/modprobe.d/dirtywrap-tls.conf` containing `install tls /bin/false`.
   This makes any attempt to load `tls` fail.
 - Unloads `tls` if it is loaded.
-  This fails while a socket still uses kernel TLS, and is retried on the next run.
+  This is not possible while a socket uses kernel TLS, and is checked again on the next run.
 
 The class can be set within `def.json` ([Augments](https://docs.cfengine.com/docs/master/reference-language-concepts-augments.html)), from policy, or in the **Host specific data** or group data in Mission Portal, the CFEngine Enterprise Web UI.
 
@@ -42,6 +44,31 @@ For example, to mitigate all hosts with augments:
 ```
 
 The mitigation does nothing when `tls` is built into the kernel.
+
+### Modules depending on `tls`
+
+Blocking `tls` also blocks every module that depends on it, such as `bonding` and some network drivers (`mlx5_core`, `cxgb4`).
+A host using them could lose its network on the next reboot.
+While a loaded module depends on `tls`, the mitigation is not applied, and an existing block is removed.
+These hosts need a patched kernel.
+
+The exception is `bonding` when it is loaded, but no bonds exist.
+Then it is unloaded together with `tls`, and the mitigation is applied.
+Bonds in other network namespaces are not detected.
+No bond can be created until the mitigation is reverted.
+
+To do this even if bonds exist, define the `dirtywrap_force_unload_bonding` class together with `dirtywrap_mitigate`.
+
+**Warning:** This removes all bonds on the host, and they do not come back after a reboot.
+If the host is reached through a bond, it loses its network, and can only be recovered from the console.
+
+Other modules depending on `tls`, such as network drivers, are never unloaded.
+
+Only loaded modules are detected.
+If a host needs such a module later, or has already rebooted with the block and lost its network, define `dirtywrap_revert_mitigation` on it, or delete `/etc/modprobe.d/dirtywrap-tls.conf`.
+
+If the initramfs was rebuilt while the block was in place, it still contains a copy of the block.
+Rebuild it (for example with `dracut -f`) after the block is removed, especially if the host needs network early in boot.
 
 ## Reverting mitigation
 

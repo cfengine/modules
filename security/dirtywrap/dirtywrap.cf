@@ -27,16 +27,26 @@ bundle agent main
       },
       scope => "namespace";
 
+    # Allows unloading bonding even if bonds exist. Breaks the bonds.
+    "force_unload_bonding"
+      or => {
+        "default:dirtywrap_force_unload_bonding",
+        "data:dirtywrap_force_unload_bonding",
+      },
+      scope => "namespace";
+
   methods:
     "tls_module_loaded";
     "tls_module_on_disk";
     "tls_module_builtin";
 
     # Only touch /etc/modprobe.d on Linux.
-    linux.mitigate.!revert::
+    # Blocking tls also blocks modules depending on it (bonding, NIC drivers),
+    # which could leave the host without network after a reboot.
+    linux.mitigate.!revert.(!tls_module_held|tls_held_by_removable_bonding)::
       "tls_module_block";
 
-    linux.revert::
+    linux.(revert|(tls_module_held.!(mitigate.tls_held_by_removable_bonding)))::
       "tls_module_unblock";
 
     any::
@@ -49,6 +59,10 @@ bundle agent main
       string => ifelse(
         "tls_module_builtin",
         "VULNERABLE (built into kernel)",
+        "tls_module_held",
+        "VULNERABLE (module required by: $(dirtywrap:tls_module_loaded._holders_str))",
+        "tls_module_in_use.tls_module_blocked",
+        "VULNERABLE (module in use, blocked after reboot)",
         "tls_module_loaded",
         "VULNERABLE (module loaded)",
         "tls_module_on_disk.tls_module_blocked",
@@ -68,14 +82,55 @@ bundle agent main
 
 bundle agent tls_module_loaded
 # @brief Checks if the tls module is currently loaded into the kernel.
-#   The kernel exposes each loaded module under /sys/module.
+#   The kernel exposes each loaded module under /sys/module, and the
+#   loaded modules depending on it under holders.
 {
+  vars:
+    # findfiles() is silent when tls is not loaded, lsdir() logs errors.
+    "_holder_paths" slist => findfiles("/sys/module/tls/holders/*");
+    "_holders" slist => maplist(basename("$(this)"), "_holder_paths");
+    "_holders_str" string => join(", ", "_holders");
+    "_num_holders" int => length("_holder_paths");
+
+    # Counts one for each holder, and one for each socket using kernel TLS.
+    "_refcnt"
+      string => readfile("/sys/module/tls/refcnt"),
+      if => fileexists("/sys/module/tls/refcnt");
+
+    # The refcount of bonding is 0 even with active bonds, so look for bonds.
+    "_bond_paths" slist => findfiles("/sys/class/net/*/bonding");
+    "_bonds" slist => maplist(basename(dirname("$(this)")), "_bond_paths");
+    "_bonds_str" string => join(", ", "_bonds");
+    "_num_bonds" int => length("_bond_paths");
+
   classes:
     "tls_module_loaded"
       expression => isdir("/sys/module/tls"),
       scope => "namespace";
 
+    "tls_module_held"
+      expression => isgreaterthan("$(_num_holders)", "0"),
+      scope => "namespace";
+
+    "bonds_exist"
+      expression => isgreaterthan("$(_num_bonds)", "0"),
+      scope => "namespace";
+
+    "tls_module_in_use"
+      expression => isgreaterthan("$(_refcnt)", "$(_num_holders)"),
+      scope => "namespace";
+
+    "tls_held_by_removable_bonding"
+      and => {
+        strcmp("$(_holders_str)", "bonding"),
+        or("force_unload_bonding", not("bonds_exist")),
+      },
+      scope => "namespace";
+
   reports:
+    inform_mode.tls_module_held::
+      "Dirty Wrap: tls module is required by: $(_holders_str)";
+
     inform_mode.tls_module_loaded::
       "Dirty Wrap: tls module is loaded";
 }
@@ -149,11 +204,20 @@ bundle agent tls_module_block
         "install tls /bin/false$(const.n)"
       );
 
+  reports:
+    # Always shown, since this can break the network of the host.
+    tls_held_by_removable_bonding.!tls_module_in_use.bonds_exist::
+      "Dirty Wrap: removing bonds to unload tls: $(dirtywrap:tls_module_loaded._bonds_str)";
+
   commands:
-    # Fails while a socket still uses kernel TLS. Retried on the next run.
-    tls_module_loaded::
+    # Cannot be unloaded while a socket uses kernel TLS. Checked on each run.
+    tls_module_loaded.!tls_module_held.!tls_module_in_use::
       "/sbin/modprobe" -> { "CVE-2026-145930" }
         arglist => { "-r", "tls" };
+
+    tls_held_by_removable_bonding.!tls_module_in_use::
+      "/sbin/modprobe" -> { "CVE-2026-145930", "ENT-15120" }
+        arglist => { "-r", "bonding", "tls" };
 }
 
 bundle agent tls_module_unblock
