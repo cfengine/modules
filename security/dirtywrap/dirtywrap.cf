@@ -7,79 +7,6 @@ body file control
 @endif
 }
 
-bundle agent main
-# @brief Detects and optionally mitigates Dirty Wrap (CVE-2026-145930),
-#   a local privilege escalation in the Linux kernel TLS module.
-#
-# @inventory Dirty Wrap CVE-2026-145930 status - Vulnerability state of the host.
-{
-  classes:
-    # Opt-in per host or group via augments or policy.
-    "mitigate"
-      or => { "default:dirtywrap_mitigate", "data:dirtywrap_mitigate" },
-      scope => "namespace";
-
-    # Undoes the mitigation. Wins over mitigate, to allow per-host exceptions.
-    "revert"
-      or => {
-        "default:dirtywrap_revert_mitigation",
-        "data:dirtywrap_revert_mitigation",
-      },
-      scope => "namespace";
-
-    # Allows unloading bonding even if bonds exist. Breaks the bonds.
-    "force_unload_bonding"
-      or => {
-        "default:dirtywrap_force_unload_bonding",
-        "data:dirtywrap_force_unload_bonding",
-      },
-      scope => "namespace";
-
-  methods:
-    "tls_module_loaded";
-    "tls_module_on_disk";
-    "tls_module_builtin";
-
-    # Only touch /etc/modprobe.d on Linux.
-    # Blocking tls also blocks modules depending on it (bonding, NIC drivers),
-    # which could leave the host without network after a reboot.
-    linux.mitigate.!revert.(!tls_module_held|tls_held_by_removable_bonding)::
-      "tls_module_block";
-
-    linux.(revert|(tls_module_held.!(mitigate.tls_held_by_removable_bonding)))::
-      "tls_module_unblock";
-
-    any::
-      # After the block, so a conf written in this run counts.
-      "tls_module_blocked";
-
-  vars:
-    # First matching class wins, so order matters.
-    "_status"
-      string => ifelse(
-        "tls_module_builtin",
-        "VULNERABLE (built into kernel)",
-        "tls_module_held",
-        "VULNERABLE (module required by: $(dirtywrap:tls_module_loaded._holders_str))",
-        "tls_module_in_use.tls_module_blocked",
-        "VULNERABLE (module in use, blocked after reboot)",
-        "tls_module_loaded",
-        "VULNERABLE (module loaded)",
-        "tls_module_on_disk.tls_module_blocked",
-        "MITIGATED (modprobe block)",
-        "tls_module_on_disk",
-        "VULNERABLE (module on disk)",
-        "NOT AFFECTED"
-      ),
-      meta => {
-        "inventory", "attribute_name=Dirty Wrap CVE-2026-145930 status"
-      };
-
-  reports:
-    inform_mode::
-      "Dirty Wrap CVE-2026-145930: $(_status)";
-}
-
 bundle agent tls_module_loaded
 # @brief Checks if the tls module is currently loaded into the kernel.
 #   The kernel exposes each loaded module under /sys/module, and the
@@ -96,6 +23,10 @@ bundle agent tls_module_loaded
     "_refcnt"
       string => readfile("/sys/module/tls/refcnt"),
       if => fileexists("/sys/module/tls/refcnt");
+
+    "_refcnt"
+      string => "0",
+      if => not(fileexists("/sys/module/tls/refcnt"));
 
     # The refcount of bonding is 0 even with active bonds, so look for bonds.
     "_bond_paths" slist => findfiles("/sys/class/net/*/bonding");
@@ -167,10 +98,19 @@ bundle agent tls_module_builtin
     "_builtin_file"
       string => "/lib/modules/$(default:sys.release)/modules.builtin";
 
+    "_builtin"
+      string => ifelse(
+        regline("kernel/net/tls/tls\.ko", "$(_builtin_file)"), "yes", "no"
+      ),
+      if => fileexists("$(_builtin_file)");
+
+    "_builtin"
+      string => "no",
+      if => not(fileexists("$(_builtin_file)"));
+
   classes:
     "tls_module_builtin"
-      expression => regline("kernel/net/tls/tls\.ko", "$(_builtin_file)"),
-      if => fileexists("$(_builtin_file)"),
+      expression => strcmp("$(_builtin)", "yes"),
       scope => "namespace";
 
   reports:
@@ -226,4 +166,190 @@ bundle agent tls_module_unblock
   files:
     "/etc/modprobe.d/dirtywrap-tls.conf" -> { "CVE-2026-145930" }
       delete => default:tidy;
+}
+
+bundle agent kernel_patched
+# @brief Checks if the running kernel has the fix for CVE-2026-145930.
+#   Only kernel streams listed here can be reported as patched, so an
+#   unknown kernel is reported as vulnerable rather than wrongly as patched.
+#   Uses no class guards, so the result is right when pre-evaluated too.
+{
+  vars:
+    # First fixed version in each kernel stream, as of 2026-12-28.
+    # https://security-tracker.debian.org/tracker/CVE-2026-145930
+    # The trailing ~ makes backports, like 6.12.122-1~deb12u1, count as fixed.
+    "_fixed[debian_6.1]" string => "6.1.195-1~";
+    "_fixed[debian_6.12]" string => "6.12.122-1~";
+    "_fixed[debian_7.3]" string => "7.3.9-1~";
+
+    # https://access.redhat.com/security/cve/CVE-2026-145930
+    # Each minor release has its own stream, so they cannot be compared.
+    "_fixed[el8_4]" string => "4.18.0-305.229.1";
+    "_fixed[el8_6]" string => "4.18.0-372.236.1";
+    "_fixed[el8_8]" string => "4.18.0-477.190.1";
+    "_fixed[el8_10]" string => "4.18.0-553.201.1";
+    "_fixed[el9_2]" string => "5.14.0-284.213.1";
+    "_fixed[el9_4]" string => "5.14.0-427.173.1";
+    "_fixed[el9_6]" string => "5.14.0-570.169.1";
+    "_fixed[el9_8]" string => "5.14.0-687.78.1";
+    "_fixed[el9_9]" string => "5.14.0-741.38.1";
+    "_fixed[el10_0]" string => "6.12.0-55.129.1";
+    "_fixed[el10_2]" string => "6.12.0-211.86.1";
+    "_fixed[el10_3]" string => "6.12.0-264.29.1";
+
+    # Kernel release and version, as in uname -r and uname -v.
+    "_release" string => "$(default:sys.release)";
+    "_version" string => "$(default:sys.version)";
+
+    # Debian has the package version in uname -v, uname -r only has the ABI.
+    "_running"
+      string => ifelse(
+        regcmp(".*\bDebian \d+\.\d+\.\d+-\S+.*", "$(_version)"),
+        regex_replace(
+          "$(_version)", "^.*\bDebian (\d+\.\d+\.\d+-\S+).*$", "\1", ""
+        ),
+        "$(_release)"
+      );
+
+    "_stream"
+      string => ifelse(
+        regcmp(".*\bDebian \d+\.\d+\.\d+-\S+.*", "$(_version)"),
+        regex_replace(
+          "$(_version)", "^.*\bDebian (\d+\.\d+)\..*$", "debian_\1", ""
+        ),
+        regcmp(".*\.el\d+_\d+(\..*)?", "$(_release)"),
+        regex_replace("$(_release)", "^.*\.(el\d+_\d+)(\..*)?$", "\1", ""),
+        "unknown"
+      );
+
+    # sort -V -C succeeds if the fixed version sorts before the running one,
+    # or they are equal. There is no version comparison function in policy.
+    "_has_fix"
+      string => ifelse(
+        returnszero(
+          "printf '%s\n%s\n' '$(_fixed[$(_stream)])' '$(_running)' | sort -V -C",
+          "useshell"
+        ), "yes",
+        "no"
+      ),
+      if => isvariable("_fixed[$(_stream)]");
+
+    "_has_fix"
+      string => "no",
+      if => not(isvariable("_fixed[$(_stream)]"));
+
+  classes:
+    "kernel_patched"
+      expression => strcmp("$(_has_fix)", "yes"),
+      scope => "namespace";
+
+  reports:
+    inform_mode.kernel_patched::
+      "Dirty Wrap: kernel $(_running) has the fix";
+}
+
+bundle agent main
+# @brief Detects and optionally mitigates Dirty Wrap (CVE-2026-145930),
+#   a local privilege escalation in the Linux kernel TLS module.
+#
+# @inventory Dirty Wrap CVE-2026-145930 status - Vulnerability state of the host.
+{
+  classes:
+    # Opt-in per host or group via augments or policy.
+    "mitigate"
+      or => { "default:dirtywrap_mitigate", "data:dirtywrap_mitigate" },
+      scope => "namespace";
+
+    # Undoes the mitigation. Wins over mitigate, to allow per-host exceptions.
+    "revert"
+      or => {
+        "default:dirtywrap_revert_mitigation",
+        "data:dirtywrap_revert_mitigation",
+      },
+      scope => "namespace";
+
+    # Allows unloading bonding even if bonds exist. Breaks the bonds.
+    "force_unload_bonding"
+      or => {
+        "default:dirtywrap_force_unload_bonding",
+        "data:dirtywrap_force_unload_bonding",
+      },
+      scope => "namespace";
+
+  methods:
+    "tls_module_loaded";
+    "tls_module_on_disk";
+    "tls_module_builtin";
+
+    "kernel_patched"
+      usebundle => kernel_patched;
+
+    # Only touch /etc/modprobe.d on Linux.
+    # Blocking tls also blocks modules depending on it (bonding, NIC drivers),
+    # which could leave the host without network after a reboot.
+    linux.mitigate.!revert.(!tls_module_held|tls_held_by_removable_bonding)::
+      "tls_module_block";
+
+    linux.(revert|(tls_module_held.!(mitigate.tls_held_by_removable_bonding)))::
+      "tls_module_unblock";
+
+    any::
+      # After the block, so a conf written in this run counts.
+      "tls_module_blocked";
+
+  vars:
+    # Checks the system rather than the classes set by the methods above: those
+    # are not defined yet when policy is pre-evaluated, which made the status
+    # wrong or missing for a moment on every run. For the same reason, all
+    # variables used here must be set without class guards, in bundles earlier
+    # in this file. First match wins, so order matters.
+    "_status"
+      string => ifelse(
+        and(
+          or(
+            # Declares the kernel as patched, for fixes the version does not show.
+            "default:dirtywrap_patched|data:dirtywrap_patched",
+            strcmp("$(dirtywrap:kernel_patched._has_fix)", "yes")
+          ),
+          or(
+            strcmp("$(dirtywrap:tls_module_builtin._builtin)", "yes"),
+            isdir("/sys/module/tls"),
+            isgreaterthan("$(dirtywrap:tls_module_on_disk._num_module_files)", "0")
+          )
+        ),
+        "PATCHED (kernel fix applied)",
+        strcmp("$(dirtywrap:tls_module_builtin._builtin)", "yes"),
+        "VULNERABLE (built into kernel)",
+        and(
+          isdir("/sys/module/tls"),
+          isgreaterthan("$(dirtywrap:tls_module_loaded._num_holders)", "0")
+        ),
+        "VULNERABLE (module required by: $(dirtywrap:tls_module_loaded._holders_str))",
+        and(
+          isdir("/sys/module/tls"),
+          isgreaterthan(
+            "$(dirtywrap:tls_module_loaded._refcnt)",
+            "$(dirtywrap:tls_module_loaded._num_holders)"
+          ),
+          fileexists("/etc/modprobe.d/dirtywrap-tls.conf")
+        ),
+        "VULNERABLE (module in use, blocked after reboot)",
+        isdir("/sys/module/tls"),
+        "VULNERABLE (module loaded)",
+        and(
+          isgreaterthan("$(dirtywrap:tls_module_on_disk._num_module_files)", "0"),
+          fileexists("/etc/modprobe.d/dirtywrap-tls.conf")
+        ),
+        "MITIGATED (modprobe block)",
+        isgreaterthan("$(dirtywrap:tls_module_on_disk._num_module_files)", "0"),
+        "VULNERABLE (module on disk)",
+        "NOT AFFECTED"
+      ),
+      meta => {
+        "inventory", "attribute_name=Dirty Wrap CVE-2026-145930 status"
+      };
+
+  reports:
+    inform_mode::
+      "Dirty Wrap CVE-2026-145930: $(_status)";
 }

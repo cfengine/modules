@@ -11,6 +11,7 @@ The **Dirty Wrap CVE-2026-145930 status** attribute has one of these values:
 
 | Status                                             | Meaning                                                                              |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `PATCHED (kernel fix applied)`                     | The running kernel has the fix, whether or not `tls` is blocked.                     |
 | `VULNERABLE (built into kernel)`                   | `tls` is compiled into the kernel. Only a kernel patch helps.                        |
 | `VULNERABLE (module required by: ...)`             | `tls` is loaded and required by the listed modules. Not mitigated, patch the kernel. |
 | `VULNERABLE (module in use, blocked after reboot)` | `tls` is blocked, but still loaded because a socket uses kernel TLS.                 |
@@ -19,7 +20,19 @@ The **Dirty Wrap CVE-2026-145930 status** attribute has one of these values:
 | `VULNERABLE (module on disk)`                      | `tls` is on disk and can be loaded by any user.                                      |
 | `NOT AFFECTED`                                     | `tls` is not available on this host.                                                 |
 
-The status does not check whether the kernel is patched.
+### Patched kernels
+
+The running kernel is compared to the first fixed version for these kernels:
+
+- Debian 6.1, 6.12 and 7.3
+- RHEL, and rebuilds using the same versions, 8.4, 8.6, 8.8, 8.10, 9.2, 9.4, 9.6, 9.8, 9.9, 10.0, 10.2 and 10.3
+
+All other kernels, including Ubuntu, are reported as vulnerable even if they are patched.
+Live patches are not detected either.
+If you have verified that a host is patched, define the `dirtywrap_patched` class on it, in the same way as `dirtywrap_mitigate` below.
+
+A patched kernel only changes the status.
+It does not stop or revert the mitigation, see [Reverting mitigation](#reverting-mitigation).
 
 ## Enabling mitigation
 
