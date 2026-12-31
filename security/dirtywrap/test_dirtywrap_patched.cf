@@ -1,0 +1,136 @@
+bundle common test_dirtywrap_patched_inputs
+{
+  vars:
+    "inputs" slist => { "$(this.promise_dirname)/dirtywrap.cf" };
+}
+
+body file control
+{
+  inputs => { @(test_dirtywrap_patched_inputs.inputs) };
+}
+
+bundle agent test_debian_fixed
+{
+  methods:
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "6.1.0-59-amd64",
+        "#1 SMP PREEMPT_DYNAMIC Debian 6.1.195-1 (2026-12-15)"
+      );
+
+  assert:
+    "first fixed Debian 12 kernel is patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "true";
+}
+
+bundle agent test_debian_backport_fixed
+{
+  methods:
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "6.12.122+deb12-amd64",
+        "#1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1~deb12u1 (2026-12-15)"
+      );
+
+  assert:
+    "backported Debian kernel is patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "true";
+}
+
+bundle agent test_debian_older
+{
+  methods:
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "6.1.0-58-amd64",
+        "#1 SMP PREEMPT_DYNAMIC Debian 6.1.194-1 (2026-12-01)"
+      );
+
+  assert:
+    "last Debian 12 kernel before the fix is not patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "false";
+}
+
+bundle agent test_rhel_fixed
+{
+  methods:
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "5.14.0-741.38.1.el9_9.x86_64", "#1 SMP PREEMPT_DYNAMIC"
+      );
+
+  assert:
+    "first fixed RHEL 9.9 kernel is patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "true";
+}
+
+bundle agent test_rhel_eus_fixed
+{
+  methods:
+    # Fixed, although lower than the fixed version in 9.9.
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "5.14.0-570.169.1.el9_6.x86_64", "#1 SMP PREEMPT_DYNAMIC"
+      );
+
+  assert:
+    "first fixed RHEL 9.6 kernel is patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "true";
+}
+
+bundle agent test_rhel_older
+{
+  methods:
+    # 741.4 is older than 741.38, but not if compared as strings.
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "5.14.0-741.4.1.el9_9.x86_64", "#1 SMP PREEMPT_DYNAMIC"
+      );
+
+  assert:
+    "older RHEL 9.9 kernel is not patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "false";
+}
+
+bundle agent test_unknown_stream
+{
+  methods:
+    # CentOS Stream has a higher version, but no known fixed version.
+    "kernel_patched"
+      usebundle => dirtywrap:kernel_patched(
+        "5.14.0-800.el9.x86_64", "#1 SMP PREEMPT_DYNAMIC"
+      );
+
+  assert:
+    "kernel from an unknown stream is not patched"
+      str => ifelse("dirtywrap:kernel_patched", "true", "false"),
+      equals => "false";
+}
+
+bundle agent test_declared_patched
+{
+  classes:
+    "dirtywrap_patched"
+      expression => "any",
+      scope => "namespace";
+
+  files:
+    # Built in, which otherwise is always reported as vulnerable.
+    "/lib/modules/$(sys.release)/modules.builtin"
+      create => "true",
+      content => "kernel/net/tls/tls.ko$(const.n)";
+
+  methods:
+    "dirtywrap:main";
+
+  assert:
+    "status reports patched when declared by the user"
+      str => "$(dirtywrap:main._status)",
+      equals => "PATCHED (kernel fix applied)";
+}
